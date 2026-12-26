@@ -144,8 +144,8 @@ importers:
   packages/remote-engine:
     dependencies:
       ws:
-        specifier: 8.23.0
-        version: 8.23.0
+        specifier: 8.23.4
+        version: 8.23.4
 
 packages:
 

@@ -1,3 +1,5 @@
+// 2026-12-27：只比 importers['.'] 段——锁里现在还有 React / remote-engine 等 importer，
+// 之前的正则把它们一起抓进来，拿根 package.json 去比会误报。
 'use strict';
 
 /**
@@ -43,7 +45,14 @@ test('锁文件与 package.json 同步：每个依赖在锁里都有同一个 sp
   const start = lock.indexOf('importers:');
   assert.ok(start > 0, 'pnpm-lock.yaml 缺 importers 段');
   const end = lock.indexOf('\npackages:', start);
-  const importer = lock.slice(start, end > start ? end : undefined);
+  const importers = lock.slice(start, end > start ? end : undefined);
+  // 只取根 importer（`  .:`）：React / packages/remote-engine 是各自独立的 importer，
+  // 它们的依赖不需要出现在根 package.json 里。
+  const rootAt = importers.indexOf('\n  .:\n');
+  assert.ok(rootAt >= 0, 'pnpm-lock.yaml 缺根 importer（.）');
+  const afterRoot = importers.slice(rootAt + '\n  .:\n'.length);
+  const nextAt = afterRoot.search(/^  \S/m);
+  const importer = nextAt >= 0 ? afterRoot.slice(0, nextAt) : afterRoot;
 
   const specs = new Map(
     [...importer.matchAll(/^ {6}'?([^'\n:]+)'?:\n {8}specifier: '?([^'\n]+)'?$/gm)].map((m) => [m[1], m[2]]),
