@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 
 const {
-  DEFAULT_PUSH_URL, pushBaseUrlOf, pushKeysOf, effectivePushUrlOf, pushSendTargetOf, pushSnapshotOf,
+  DEFAULT_PUSH_URL, PUSH_PATH_PREFIX, pushBaseUrlOf, pushKeysOf, effectivePushUrlOf, pushSendTargetOf, pushSnapshotOf,
   ensurePushCredentials, startPushBootstrap,
 } = require('../lib/mobile/push-service.js');
 const { controlPushTargetOf } = require('../lib/relay/control-token.js');
@@ -64,7 +64,10 @@ test('发送目标：配了推送服务就打它，令牌用 sendKey', () => {
     const target = pushSendTargetOf({
       instanceId: 'inst-1', pushUrl: PUSH, pushSendKey: 'send-1', controlUrl: CONTROL, controlToken: 'ctl',
     });
-    assert.deepEqual(target, { baseUrl: PUSH, token: 'send-1', instanceId: 'inst-1', via: 'push' });
+    // 目标里带的是**已经拼好前缀**的入口（push-notify 只往后接 `/push/send`）。
+    assert.deepEqual(target, {
+      baseUrl: `${PUSH}${PUSH_PATH_PREFIX}`, token: 'send-1', instanceId: 'inst-1', via: 'push',
+    });
   });
 });
 
@@ -101,12 +104,13 @@ test('下发给手机的 push 两格：入口 + 登记令牌，缺一个就整�
   withEnv({ DSH_PUSH_URL: undefined, DSH_PUSH_REGISTER_KEY: undefined, DSH_CONTROL_URL: undefined, DSH_PUSH_DEFAULT_URL: undefined }, () => {
     assert.deepEqual(
       pushSnapshotOf({ pushUrl: PUSH, pushRegisterKey: 'reg-1' }),
-      { url: PUSH, registerKey: 'reg-1' },
+      { url: `${PUSH}${PUSH_PATH_PREFIX}`, registerKey: 'reg-1' },
     );
     // 只配了 sendKey：手机没有登记令牌，不下发。
     assert.equal(pushSnapshotOf({ pushUrl: PUSH, pushSendKey: 'send-1' }), null);
-    // 没配入口但也没配总控：内置默认入口顶上（自举之后就是这个形态）。
-    assert.equal(pushSnapshotOf({ pushRegisterKey: 'reg-1' }).url, DEFAULT_PUSH_URL);
+    // 2026-12-27 起默认入口是空的（推送默认关闭）：没显式配入口就整格不下发。
+    assert.equal(DEFAULT_PUSH_URL, '');
+    assert.equal(pushSnapshotOf({ pushRegisterKey: 'reg-1' }), null);
     assert.equal(pushSnapshotOf({}), null);
     // 自己搭了总控：内置入口不插手，格子不下发。
     assert.equal(pushSnapshotOf({ pushRegisterKey: 'reg-1', controlUrl: CONTROL }), null);
@@ -121,7 +125,7 @@ test('两把 key 不串：登记令牌进不了发送目标', () => {
     // 反过来，下发给手机的格子里不进 sendKey。
     assert.deepEqual(
       pushSnapshotOf({ pushUrl: PUSH, pushSendKey: 'send-1', pushRegisterKey: 'reg-1' }),
-      { url: PUSH, registerKey: 'reg-1' },
+      { url: `${PUSH}${PUSH_PATH_PREFIX}`, registerKey: 'reg-1' },
     );
   });
 });
@@ -148,7 +152,8 @@ test('默认入口：两个都没显式配时才用它（自己搭总控的人�
 
 test('自举：换到凭据就写回 state 并落盘，地址一并固化', async () => {
   withEnv({ DSH_PUSH_URL: undefined, DSH_PUSH_SEND_KEY: undefined, DSH_CONTROL_URL: undefined, DSH_PUSH_DEFAULT_URL: undefined }, async () => {
-    const state = { instanceId: 'inst-1' };
+    // 默认入口已空（2026-12-27 起推送默认关闭）：自举必须有显式入口才谈得上「换凭据」。
+    const state = { instanceId: 'inst-1', pushUrl: PUSH };
     const calls = [];
     let saved = 0;
     const fetchImpl = async (url, init) => {
@@ -162,18 +167,18 @@ test('自举：换到凭据就写回 state 并落盘，地址一并固化', asyn
     const outcome = await ensurePushCredentials({ state, fetchImpl, save: () => { saved += 1; } });
     assert.equal(outcome, 'registered');
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, `${DEFAULT_PUSH_URL}/v1/instances/register`);
+    assert.equal(calls[0].url, `${PUSH}${PUSH_PATH_PREFIX}/v1/instances/register`);
     assert.equal(calls[0].body.instanceId, 'inst-1');
     assert.ok(calls[0].body.secret.length >= 32, '秘密由本机生成');
     assert.equal(saved, 1);
     // 落进 state 的四格：地址、秘密、两把 key。
-    assert.equal(state.pushUrl, DEFAULT_PUSH_URL);
+    assert.equal(state.pushUrl, PUSH);
     assert.equal(state.pushSendKey, 'send-1');
     assert.equal(state.pushRegisterKey, 'reg-1');
     assert.equal(state.pushSecret, calls[0].body.secret);
     // 换完之后：发送目标与下发手机的格子都能用了。
     assert.equal(pushSendTargetOf(state).via, 'push');
-    assert.deepEqual(pushSnapshotOf(state), { url: DEFAULT_PUSH_URL, registerKey: 'reg-1' });
+    assert.deepEqual(pushSnapshotOf(state), { url: `${PUSH}${PUSH_PATH_PREFIX}`, registerKey: 'reg-1' });
   });
 });
 
@@ -247,5 +252,22 @@ test('自举的重试：网络失败会再来，taken 直接收摊', async () =>
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(takenSchedule.length, 0, '号被占了再重试也没用');
     stopTaken();
+  });
+});
+
+test('默认关闭：不配就一个请求都不发、也不取凭据', async () => {
+  withEnv({ DSH_PUSH_URL: undefined, DSH_PUSH_SEND_KEY: undefined, DSH_PUSH_REGISTER_KEY: undefined, DSH_CONTROL_URL: undefined, DSH_PUSH_DEFAULT_URL: undefined }, async () => {
+    const state = { instanceId: 'inst-1' };
+    assert.equal(effectivePushUrlOf(state), '', '没有默认入口');
+    assert.equal(pushSendTargetOf(state), null, '没有发送目标');
+    assert.equal(pushSnapshotOf(state), null, '没有下发给手机的格子');
+    let called = 0;
+    const outcome = await ensurePushCredentials({
+      state,
+      fetchImpl: async () => { called += 1; return { ok: true, status: 200, json: async () => ({}) }; },
+    });
+    assert.equal(outcome, 'disabled');
+    assert.equal(called, 0, '不取凭据 —— 一个请求都不发');
+    assert.equal(state.pushSendKey, undefined);
   });
 });
