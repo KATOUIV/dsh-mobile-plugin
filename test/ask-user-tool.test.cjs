@@ -1,3 +1,5 @@
+// 2026-12-27：上游 tool-present 0.4 改为通过 agents.turnBoundaryOf 取 turnBoundary，
+// 不再注入 sessionProjections；守卫按新契约检查 agents 注入与 turnBoundaryOf 调用。
 'use strict'
 
 /**
@@ -113,12 +115,13 @@ test('present 与 ask-user 的依赖归属一致：都不进 dependencies', () =
   assert.match(dev[present], /^[\^~]/, `${present} 的 dev 声明应是范围而非精确版本，收到 ${dev[present]}`)
 })
 
-test('已安装的 present 工具确实叫 present 且注入 sessionProjections', () => {
+test('已安装的 present 工具确实叫 present，并通过 agents 读 turnBoundary', () => {
   const entry = path.join(PACKAGE_DIR, 'node_modules', '@deepseek-ai', 'dsh-tool-present', 'lib', 'index.js')
   assert.ok(fs.existsSync(entry), 'dsh-tool-present 未安装到 node_modules，宿主启动时会解析失败')
   const source = fs.readFileSync(entry, 'utf8')
   assert.match(source, /name:\s*"present"/, '工具名必须是 present')
-  assert.match(source, /inject\s*=\s*\[[^\]]*"sessionProjections"/, '它靠 sessionProjections 读 turnBoundary')
+  assert.match(source, /inject\s*=\s*\[[^\]]*"agents"/, '它靠 agents 读 turnBoundary')
+  assert.match(source, /turnBoundaryOf\(/, '它必须通过 agents.turnBoundaryOf 取 turnBoundary')
   assert.match(source, /deliverables\/presented/, '成功落定后必须追加 deliverables/presented 事件')
 })
 

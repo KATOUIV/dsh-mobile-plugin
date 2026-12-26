@@ -1,3 +1,4 @@
+// 2026-12-27：上游 directory-picker-browse 抬到 0.3.0-rc.5；行为对账全过，代际基线抬到 0.3。
 'use strict';
 
 /**
@@ -37,7 +38,7 @@ const BROWSE = '@deepseek-ai/dsh-host-directory-picker-browse';
  * 跑，它们才是「语义还一不一致」的判据；再加一条版本相等只会让官方每次抬版都来改一次
  * 常量，而那种「红」不指示任何真实差异。上游换代（0.3）时这里红，那才真要重读一遍。
  */
-const UPSTREAM_ALIGNED_SERIES = '0.2';
+const UPSTREAM_ALIGNED_SERIES = '0.3';
 
 const local = require('../lib/mobile/directory-browse.js');
 
